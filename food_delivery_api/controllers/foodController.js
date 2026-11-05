@@ -3,21 +3,27 @@ const db = require("../config/db");
 // ================= ADD FOOD =================
 const addFood = async (req, res) => {
     try {
+        const restaurant_id = req.body.restaurant_id ?? req.body.restaurantId;
+        const category_id = req.body.category_id ?? req.body.categoryId;
         const {
-            restaurant_id,
-            category_id,
             name,
             description,
-            price,
-            image,
-            is_available
+            price
         } = req.body;
+        const is_available = req.body.is_available ?? req.body.isAvailable;
+        const uploadedImage =
+            req.files?.foodImage?.[0] || req.files?.image?.[0];
+        const image = uploadedImage
+            ? `/uploads/foods/${uploadedImage.filename}`
+            : req.body.image;
 
         if (
             !restaurant_id ||
             !category_id ||
             !name ||
-            !price
+            price === undefined ||
+            price === null ||
+            price === ""
         ) {
             return res.status(400).json({
                 success: false,
@@ -249,20 +255,26 @@ const updateFood = async (req, res) => {
         const foodId = req.params.id;
 
         const {
-            restaurant_id,
-            category_id,
             name,
             description,
-            price,
-            image,
-            is_available
+            price
         } = req.body;
+        const restaurant_id = req.body.restaurant_id ?? req.body.restaurantId;
+        const category_id = req.body.category_id ?? req.body.categoryId;
+        const is_available = req.body.is_available ?? req.body.isAvailable;
+        const uploadedImage =
+            req.files?.foodImage?.[0] || req.files?.image?.[0];
+        const image = uploadedImage
+            ? `/uploads/foods/${uploadedImage.filename}`
+            : req.body.image;
 
         if (
             !restaurant_id ||
             !category_id ||
             !name ||
-            !price
+            price === undefined ||
+            price === null ||
+            price === ""
         ) {
             return res.status(400).json({
                 success: false,

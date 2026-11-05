@@ -3,6 +3,13 @@ const db = require("../config/db");
 // ================= ASSIGN DELIVERY =================
 const assignDelivery = async (req, res) => {
     try {
+        if (req.user.role !== "admin") {
+            return res.status(403).json({
+                success: false,
+                message: "Only an admin can assign deliveries"
+            });
+        }
+
         const { order_id, delivery_boy_id } = req.body;
 
         if (!order_id || !delivery_boy_id) {
@@ -188,7 +195,12 @@ const getDeliveryById = async (req, res) => {
 
 // ================= UPDATE DELIVERY STATUS =================
 const updateDeliveryStatus = async (req, res) => {
+    const promiseDb = db.promise();
+    let connection;
+    let transactionStarted = false;
+
     try {
+        connection = await promiseDb.getConnection();
         const deliveryId = req.params.id;
         const { status } = req.body;
 
@@ -214,32 +226,103 @@ const updateDeliveryStatus = async (req, res) => {
             });
         }
 
-        const [result] = await db.query(
-            `UPDATE deliveries
-             SET status = ?
-             WHERE id = ?`,
-            [status, deliveryId]
+        if (!["admin", "delivery"].includes(req.user.role)) {
+            return res.status(403).json({
+                success: false,
+                message: "Only an admin or delivery person can update delivery status"
+            });
+        }
+
+        await connection.beginTransaction();
+        transactionStarted = true;
+        const [deliveries] = await connection.query(
+            "SELECT order_id, delivery_boy_id, status FROM deliveries WHERE id = ? FOR UPDATE",
+            [deliveryId]
         );
 
-        if (result.affectedRows === 0) {
+        if (deliveries.length === 0) {
+            await connection.rollback();
+            transactionStarted = false;
             return res.status(404).json({
                 success: false,
                 message: "Delivery not found"
             });
         }
 
+        const delivery = deliveries[0];
+        if (req.user.role === "delivery" && Number(delivery.delivery_boy_id) !== Number(req.user.id)) {
+            await connection.rollback();
+            transactionStarted = false;
+            return res.status(403).json({
+                success: false,
+                message: "This delivery is not assigned to you"
+            });
+        }
+
+        if (delivery.status === "Delivered" && status !== "Delivered") {
+            await connection.rollback();
+            transactionStarted = false;
+            return res.status(409).json({
+                success: false,
+                message: "A completed delivery cannot be changed"
+            });
+        }
+
+        if (status === "Delivered") {
+            const [orders] = await connection.query(
+                "SELECT payment_method, payment_status FROM orders WHERE id = ? FOR UPDATE",
+                [delivery.order_id]
+            );
+            if (orders.length === 0) {
+                await connection.rollback();
+                transactionStarted = false;
+                return res.status(404).json({
+                    success: false,
+                    message: "Order not found"
+                });
+            }
+            if (orders[0].payment_method === "Razorpay" && orders[0].payment_status !== "Paid") {
+                await connection.rollback();
+                transactionStarted = false;
+                return res.status(409).json({
+                    success: false,
+                    message: "An online order must be paid before delivery can be completed"
+                });
+            }
+        }
+
+        await connection.query(
+            "UPDATE deliveries SET status = ? WHERE id = ?",
+            [status, deliveryId]
+        );
+        if (status === "Delivered") {
+            await connection.query(
+                "UPDATE orders SET status = 'Delivered' WHERE id = ?",
+                [delivery.order_id]
+            );
+        }
+
+        await connection.commit();
+        transactionStarted = false;
         res.status(200).json({
             success: true,
             message: "Delivery status updated successfully"
         });
 
     } catch (error) {
+        if (transactionStarted) {
+            await connection.rollback();
+        }
         console.log(error);
 
         res.status(500).json({
             success: false,
             message: "Server error"
         });
+    } finally {
+        if (connection) {
+            connection.release();
+        }
     }
 };
 

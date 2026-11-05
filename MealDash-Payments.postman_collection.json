@@ -1,0 +1,87 @@
+{
+  "info": {
+    "_postman_id": "477f3083-f95b-476a-af4a-0d8c694d168c",
+    "name": "MealDash Payments",
+    "description": "Authenticated Razorpay Test Mode and COD payment requests. Create an order from the signed-in user's cart; the backend calculates the total from database prices.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:5000" },
+    { "key": "token", "value": "paste_user_jwt_here" },
+    { "key": "addressId", "value": "1" },
+    { "key": "orderId", "value": "1" },
+    { "key": "razorpayOrderId", "value": "order_from_create_order_response" },
+    { "key": "razorpayPaymentId", "value": "pay_from_flutter_checkout" },
+    { "key": "razorpaySignature", "value": "signature_from_flutter_checkout" }
+  ],
+  "item": [
+    {
+      "name": "Razorpay - Create Order",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{token}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"address_id\": {{addressId}},\n  \"amount\": 1\n}"
+        },
+        "url": "{{baseUrl}}/api/payments/create-order",
+        "description": "The amount field is intentionally ignored. Total is calculated using database food prices, quantity, the configured ₹40 delivery fee, and 1% tax. Save order_id and razorpay_order_id from the response."
+      }
+    },
+    {
+      "name": "Razorpay - Verify Payment",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{token}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"razorpay_order_id\": \"{{razorpayOrderId}}\",\n  \"razorpay_payment_id\": \"{{razorpayPaymentId}}\",\n  \"razorpay_signature\": \"{{razorpaySignature}}\"\n}"
+        },
+        "url": "{{baseUrl}}/api/payments/verify",
+        "description": "Use the payment ID and signature returned by a successful Razorpay Test Mode Checkout. The backend verifies the HMAC and fetches the captured payment from Razorpay."
+      }
+    },
+    {
+      "name": "Cash on Delivery - Create Order",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{token}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"address_id\": {{addressId}}\n}"
+        },
+        "url": "{{baseUrl}}/api/payments/cod"
+      }
+    },
+    {
+      "name": "Get Payment Status",
+      "request": {
+        "method": "GET",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{token}}" }
+        ],
+        "url": "{{baseUrl}}/api/payments/{{orderId}}"
+      }
+    },
+    {
+      "name": "Cash on Delivery - Confirm Collection",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{token}}" }
+        ],
+        "url": "{{baseUrl}}/api/payments/{{orderId}}/cod/collect",
+        "description": "Use an admin token or the assigned delivery person's token, and only after the delivery status and order status are both Delivered."
+      }
+    }
+  ]
+}

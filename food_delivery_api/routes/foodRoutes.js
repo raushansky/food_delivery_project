@@ -1,5 +1,6 @@
 const express = require("express");
 const router = express.Router();
+const upload = require("../middleware/uploadMiddleware");
 
 const {
     addFood,
@@ -14,7 +15,14 @@ const {
 
 
 // Add Food
-router.post("/", addFood);
+router.post(
+    "/",
+    upload.fields([
+        { name: "foodImage", maxCount: 1 },
+        { name: "image", maxCount: 1 }
+    ]),
+    addFood
+);
 
 // Get All Foods
 router.get("/", getFoods);
@@ -32,7 +40,14 @@ router.get("/category/:categoryId", getFoodsByCategory);
 router.get("/:id", getFoodById);
 
 // Update Food
-router.put("/:id", updateFood);
+router.put(
+    "/:id",
+    upload.fields([
+        { name: "foodImage", maxCount: 1 },
+        { name: "image", maxCount: 1 }
+    ]),
+    updateFood
+);
 
 // Delete Food
 router.delete("/:id", deleteFood);
