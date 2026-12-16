@@ -1,21 +1,22 @@
-const db = require("../config/db");
+const db = require("../config/db").promise();
 
 // ================= ADD FOOD =================
 const addFood = async (req, res) => {
     try {
-        const restaurant_id = req.body.restaurant_id ?? req.body.restaurantId;
-        const category_id = req.body.category_id ?? req.body.categoryId;
+        const body = req.body || {};
+        const restaurant_id = req.authorizedRestaurantId;
+        const category_id = body.category_id ?? body.categoryId;
         const {
             name,
             description,
             price
-        } = req.body;
-        const is_available = req.body.is_available ?? req.body.isAvailable;
+        } = body;
+        const is_available = body.is_available ?? body.isAvailable;
         const uploadedImage =
             req.files?.foodImage?.[0] || req.files?.image?.[0];
         const image = uploadedImage
             ? `/uploads/foods/${uploadedImage.filename}`
-            : req.body.image;
+            : body.image;
 
         if (
             !restaurant_id ||
@@ -85,7 +86,7 @@ const addFood = async (req, res) => {
         });
 
     } catch (error) {
-        console.log(error);
+        console.error("Add food failed:", error);
 
         res.status(500).json({
             success: false,
@@ -253,20 +254,32 @@ const getFoodsByCategory = async (req, res) => {
 const updateFood = async (req, res) => {
     try {
         const foodId = req.params.id;
+        const body = req.body || {};
 
         const {
             name,
             description,
             price
-        } = req.body;
-        const restaurant_id = req.body.restaurant_id ?? req.body.restaurantId;
-        const category_id = req.body.category_id ?? req.body.categoryId;
-        const is_available = req.body.is_available ?? req.body.isAvailable;
+        } = body;
+        const restaurant_id = req.authorizedRestaurantId;
+        const requestedRestaurantId = body.restaurant_id ?? body.restaurantId;
+        const category_id = body.category_id ?? body.categoryId;
+        const is_available = body.is_available ?? body.isAvailable;
         const uploadedImage =
             req.files?.foodImage?.[0] || req.files?.image?.[0];
         const image = uploadedImage
             ? `/uploads/foods/${uploadedImage.filename}`
-            : req.body.image;
+            : body.image;
+
+        if (
+            requestedRestaurantId !== undefined &&
+            Number(requestedRestaurantId) !== Number(restaurant_id)
+        ) {
+            return res.status(403).json({
+                success: false,
+                message: "Food cannot be moved to another restaurant"
+            });
+        }
 
         if (
             !restaurant_id ||
@@ -282,6 +295,17 @@ const updateFood = async (req, res) => {
             });
         }
 
+        const [categories] = await db.query(
+            "SELECT id FROM categories WHERE id = ?",
+            [category_id]
+        );
+        if (categories.length === 0) {
+            return res.status(404).json({
+                success: false,
+                message: "Category not found"
+            });
+        }
+
         const [result] = await db.query(
             `UPDATE foods
              SET
@@ -292,7 +316,7 @@ const updateFood = async (req, res) => {
                 price = ?,
                 image = ?,
                 is_available = ?
-             WHERE id = ?`,
+             WHERE id = ? AND restaurant_id = ?`,
             [
                 restaurant_id,
                 category_id,
@@ -301,7 +325,8 @@ const updateFood = async (req, res) => {
                 price,
                 image || null,
                 is_available !== undefined ? is_available : 1,
-                foodId
+                foodId,
+                restaurant_id
             ]
         );
 
@@ -318,7 +343,7 @@ const updateFood = async (req, res) => {
         });
 
     } catch (error) {
-        console.log(error);
+        console.error("Update food failed:", error);
 
         res.status(500).json({
             success: false,
@@ -332,11 +357,12 @@ const updateFood = async (req, res) => {
 const deleteFood = async (req, res) => {
     try {
         const foodId = req.params.id;
+        const restaurantId = req.authorizedRestaurantId;
 
         const [result] = await db.query(
             `DELETE FROM foods
-             WHERE id = ?`,
-            [foodId]
+             WHERE id = ? AND restaurant_id = ?`,
+            [foodId, restaurantId]
         );
 
         if (result.affectedRows === 0) {
@@ -352,7 +378,7 @@ const deleteFood = async (req, res) => {
         });
 
     } catch (error) {
-        console.log(error);
+        console.error("Delete food failed:", error);
 
         res.status(500).json({
             success: false,

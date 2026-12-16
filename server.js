@@ -2,12 +2,14 @@ require('dotenv').config();
 
 const express = require('express');
 const path = require('path');
+const { createCorsMiddleware } = require('./food_delivery_api/config/cors');
 
 const app = express();
 
 // =========================
 // Middleware
 // =========================
+app.use(createCorsMiddleware());
 app.use(express.json({
   verify: (req, res, buffer) => {
     if (req.path === '/api/payments/webhook') {

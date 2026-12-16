@@ -1,4 +1,4 @@
-const db = require("../config/db");
+const db = require("../config/db").promise();
 
 // ================= ADD CATEGORY =================
 const addCategory = async (req, res) => {

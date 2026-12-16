@@ -1,0 +1,259 @@
+{
+  "info": {
+    "_postman_id": "f70e5df2-34d3-4f4f-9f62-8a9920a82690",
+    "name": "MealDash Flutter Integration",
+    "description": "Local/test API examples only. Uses placeholders; no credentials are included.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{access_token}}",
+        "type": "string"
+      }
+    ]
+  },
+  "variable": [
+    { "key": "base_url", "value": "http://127.0.0.1:5000" },
+    { "key": "access_token", "value": "REPLACE_WITH_TEST_ACCESS_TOKEN" },
+    { "key": "refresh_token", "value": "REPLACE_WITH_TEST_REFRESH_TOKEN" },
+    { "key": "address_id", "value": "1" },
+    { "key": "restaurant_id", "value": "1" },
+    { "key": "food_id", "value": "1" },
+    { "key": "order_id", "value": "1" },
+    { "key": "delivery_id", "value": "1" },
+    { "key": "idempotency_key", "value": "flutter-test-order-0001" },
+    { "key": "razorpay_order_id", "value": "order_test_placeholder" },
+    { "key": "razorpay_payment_id", "value": "pay_test_placeholder" },
+    { "key": "razorpay_signature", "value": "REPLACE_WITH_SANDBOX_SIGNATURE" }
+  ],
+  "item": [
+    {
+      "name": "Authentication",
+      "item": [
+        {
+          "name": "Register",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"name\":\"Synthetic User\",\"email\":\"user@example.invalid\",\"phone\":\"+15555550101\",\"password\":\"replace-with-test-password\"}" },
+            "url": "{{base_url}}/api/auth/register"
+          }
+        },
+        {
+          "name": "Email and password login",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"email\":\"user@example.invalid\",\"password\":\"replace-with-test-password\"}" },
+            "url": "{{base_url}}/api/auth/login"
+          }
+        },
+        {
+          "name": "Google Sign-In (verified test ID token only)",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"id_token\":\"REPLACE_WITH_APPROVED_GOOGLE_TEST_ID_TOKEN\"}" },
+            "url": "{{base_url}}/api/auth/google"
+          }
+        },
+        {
+          "name": "Request phone OTP",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"phone\":\"+15555550101\"}" },
+            "url": "{{base_url}}/api/auth/otp/request"
+          }
+        },
+        {
+          "name": "Resend phone OTP",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"phone\":\"+15555550101\"}" },
+            "url": "{{base_url}}/api/auth/otp/resend"
+          }
+        },
+        {
+          "name": "Verify phone OTP",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"phone\":\"+15555550101\",\"code\":\"123456\",\"first_name\":\"Synthetic\",\"last_name\":\"User\"}" },
+            "url": "{{base_url}}/api/auth/otp/verify"
+          }
+        },
+        {
+          "name": "Refresh token (rotate stored tokens)",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"refresh_token\":\"{{refresh_token}}\"}" },
+            "url": "{{base_url}}/api/auth/refresh"
+          }
+        },
+        {
+          "name": "Logout",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"refresh_token\":\"{{refresh_token}}\"}" },
+            "url": "{{base_url}}/api/auth/logout"
+          }
+        },
+        {
+          "name": "Forgot password",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"email\":\"user@example.invalid\"}" },
+            "url": "{{base_url}}/api/auth/forgot-password"
+          }
+        },
+        {
+          "name": "Reset password",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"token\":\"REPLACE_WITH_EMAIL_TOKEN\",\"new_password\":\"replace-with-new-test-password\"}" },
+            "url": "{{base_url}}/api/auth/reset-password"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Customer",
+      "item": [
+        { "name": "Get profile", "request": { "method": "GET", "url": "{{base_url}}/api/users/profile" } },
+        {
+          "name": "Create address",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"name\":\"Synthetic User\",\"phone\":\"+15555550101\",\"address\":\"1 Test Street\",\"city\":\"Test City\",\"state\":\"Test State\",\"pincode\":\"00000\",\"address_type\":\"Home\"}" },
+            "url": "{{base_url}}/api/addresses"
+          }
+        },
+        { "name": "Browse open restaurants", "request": { "auth": { "type": "noauth" }, "method": "GET", "url": "{{base_url}}/api/restaurants/open" } },
+        { "name": "Browse foods", "request": { "auth": { "type": "noauth" }, "method": "GET", "url": "{{base_url}}/api/foods" } },
+        {
+          "name": "Add food to cart",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"food_id\":{{food_id}},\"quantity\":1}" },
+            "url": "{{base_url}}/api/cart"
+          }
+        },
+        { "name": "Get cart", "request": { "method": "GET", "url": "{{base_url}}/api/cart" } },
+        { "name": "Get wishlist", "request": { "method": "GET", "url": "{{base_url}}/api/wishlist" } },
+        { "name": "Order history", "request": { "method": "GET", "url": "{{base_url}}/api/orders" } },
+        { "name": "Payment history", "request": { "method": "GET", "url": "{{base_url}}/api/payments" } },
+        { "name": "Notifications (cursor page)", "request": { "method": "GET", "url": "{{base_url}}/api/notifications?limit=20" } },
+        { "name": "Unread notification count", "request": { "method": "GET", "url": "{{base_url}}/api/notifications/unread-count" } }
+      ]
+    },
+    {
+      "name": "Checkout and payments (sandbox only)",
+      "item": [
+        {
+          "name": "Create COD order",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Idempotency-Key", "value": "{{idempotency_key}}" }
+            ],
+            "body": { "mode": "raw", "raw": "{\"address_id\":{{address_id}}}" },
+            "url": "{{base_url}}/api/payments/cod"
+          }
+        },
+        {
+          "name": "Create Razorpay test order",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Idempotency-Key", "value": "{{idempotency_key}}-razorpay" }
+            ],
+            "body": { "mode": "raw", "raw": "{\"address_id\":{{address_id}}}" },
+            "url": "{{base_url}}/api/payments/create-order"
+          }
+        },
+        {
+          "name": "Verify Razorpay sandbox response",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"razorpay_order_id\":\"{{razorpay_order_id}}\",\"razorpay_payment_id\":\"{{razorpay_payment_id}}\",\"razorpay_signature\":\"{{razorpay_signature}}\"}" },
+            "url": "{{base_url}}/api/payments/verify"
+          }
+        },
+        { "name": "Get payment", "request": { "method": "GET", "url": "{{base_url}}/api/payments/{{order_id}}" } }
+      ]
+    },
+    {
+      "name": "Restaurant",
+      "item": [
+        { "name": "Restaurant earnings estimate", "request": { "method": "GET", "url": "{{base_url}}/api/restaurants/{{restaurant_id}}/earnings" } },
+        {
+          "name": "Update restaurant suborder",
+          "request": {
+            "method": "PUT",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"status\":\"Preparing\"}" },
+            "url": "{{base_url}}/api/orders/restaurant/{{restaurant_id}}/{{order_id}}/status"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Delivery Partner",
+      "item": [
+        { "name": "Delivery profile", "request": { "method": "GET", "url": "{{base_url}}/api/delivery/profile" } },
+        {
+          "name": "Set availability",
+          "request": {
+            "method": "PUT",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"is_available\":true}" },
+            "url": "{{base_url}}/api/delivery/availability"
+          }
+        },
+        { "name": "Assigned deliveries", "request": { "method": "GET", "url": "{{base_url}}/api/delivery/my" } },
+        {
+          "name": "Update delivery status",
+          "request": {
+            "method": "PUT",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"status\":\"Picked Up\"}" },
+            "url": "{{base_url}}/api/delivery/{{delivery_id}}/status"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Administration",
+      "item": [
+        { "name": "Dashboard", "request": { "method": "GET", "url": "{{base_url}}/api/admin/dashboard" } },
+        { "name": "Financial summary (read-only)", "request": { "method": "GET", "url": "{{base_url}}/api/admin/financial-summary" } },
+        { "name": "List users", "request": { "method": "GET", "url": "{{base_url}}/api/admin/users" } },
+        { "name": "List orders", "request": { "method": "GET", "url": "{{base_url}}/api/admin/orders" } }
+      ]
+    }
+  ]
+}

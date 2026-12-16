@@ -14,8 +14,13 @@ const errorResponse = (res, message, statusCode = 500) => {
     });
 };
 
+const logDatabaseError = (error) => {
+    console.error("Database operation failed:", error);
+    return "Internal server error";
+};
 
 module.exports = {
     successResponse,
-    errorResponse
+    errorResponse,
+    logDatabaseError
 };

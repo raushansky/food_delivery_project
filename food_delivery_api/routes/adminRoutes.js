@@ -4,6 +4,8 @@ const router = express.Router();
 
 const authMiddleware = require("../middleware/authMiddleware");
 const adminMiddleware = require("../middleware/adminMiddleware");
+const restaurantUserController = require("../controllers/restaurantUserController");
+const settlementController = require("../controllers/settlementController");
 
 const {
     getDashboard,
@@ -12,7 +14,9 @@ const {
     updateUserRole,
     deleteUser,
     getAllOrders,
-    updateOrderStatus
+    updateOrderStatus,
+    getFinancialSummary,
+    getPaymentSplitSummary
 } = require("../controllers/adminController");
 
 
@@ -27,6 +31,62 @@ router.get(
     getDashboard
 );
 
+router.get(
+    "/financial-summary",
+    authMiddleware,
+    adminMiddleware,
+    getFinancialSummary
+);
+
+router.get(
+    "/payment-splits",
+    authMiddleware,
+    adminMiddleware,
+    getPaymentSplitSummary
+);
+
+router.get(
+    "/settlements/summary",
+    authMiddleware,
+    adminMiddleware,
+    settlementController.getAdminBalances
+);
+router.get(
+    "/settlements",
+    authMiddleware,
+    adminMiddleware,
+    settlementController.getSettlementHistory
+);
+router.get(
+    "/settlements/cod-reconciliation",
+    authMiddleware,
+    adminMiddleware,
+    settlementController.getCodReconciliation
+);
+router.get(
+    "/settlements/:settlementId/events",
+    authMiddleware,
+    adminMiddleware,
+    settlementController.getSettlementEvents
+);
+router.post(
+    "/settlements",
+    authMiddleware,
+    adminMiddleware,
+    settlementController.createSettlements
+);
+router.post(
+    "/settlements/:settlementId/reconcile",
+    authMiddleware,
+    adminMiddleware,
+    settlementController.reconcileSettlement
+);
+router.post(
+    "/settlements/:settlementId/reverse",
+    authMiddleware,
+    adminMiddleware,
+    settlementController.reverseSettlement
+);
 
 // ==========================================
 // USERS
@@ -87,6 +147,27 @@ router.put(
     authMiddleware,
     adminMiddleware,
     updateOrderStatus
+);
+
+router.post(
+    "/restaurant-users",
+    authMiddleware,
+    adminMiddleware,
+    restaurantUserController.createRestaurantUser
+);
+
+router.put(
+    "/restaurant-users/:id",
+    authMiddleware,
+    adminMiddleware,
+    restaurantUserController.updateRestaurantUser
+);
+
+router.delete(
+    "/restaurant-users/:id",
+    authMiddleware,
+    adminMiddleware,
+    restaurantUserController.deactivateRestaurantUser
 );
 
 

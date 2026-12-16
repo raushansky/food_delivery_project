@@ -9,7 +9,8 @@ const {
     getAddresses,
     getAddressById,
     updateAddress,
-    deleteAddress
+    deleteAddress,
+    setDefaultAddress
 } = require("../controllers/addressController");
 
 
@@ -42,6 +43,12 @@ router.put(
     "/:id",
     authMiddleware,
     updateAddress
+);
+
+router.put(
+    "/:id/default",
+    authMiddleware,
+    setDefaultAddress
 );
 
 

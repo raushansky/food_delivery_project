@@ -1,4 +1,30 @@
 const db = require("../config/db");
+const { logDatabaseError } = require("../utils/response");
+const { createSettlementService } =
+    require("../services/settlementService");
+
+const settlementService = createSettlementService({ db: db.promise() });
+
+const getRestaurantEarnings = async (req, res) => {
+    try {
+        const rows = await settlementService.getBalances(
+            req.authorizedRestaurantId
+        );
+        return res.status(200).json({
+            success: true,
+            earnings: rows[0] || null,
+            settlement_operations_enabled: true,
+            transfers_enabled: false,
+            settlement_note: "Earnings include simulated settlement accounting only; no bank transfer is performed."
+        });
+    } catch (error) {
+        console.error("Restaurant earnings report failed:", error);
+        return res.status(500).json({
+            success: false,
+            message: "Could not load restaurant earnings"
+        });
+    }
+};
 
 // Add Restaurant
 const addRestaurant = (req, res) => {
@@ -39,7 +65,7 @@ const addRestaurant = (req, res) => {
             if (err) {
                 return res.status(500).json({
                     message: "Restaurant add failed",
-                    error: err
+                    error: logDatabaseError(err)
                 });
             }
 
@@ -65,7 +91,7 @@ const getRestaurants = (req, res) => {
         if (err) {
             return res.status(500).json({
                 message: "Failed to get restaurants",
-                error: err
+                error: logDatabaseError(err)
             });
         }
 
@@ -92,7 +118,7 @@ const getRestaurantById = (req, res) => {
         if (err) {
             return res.status(500).json({
                 message: "Failed to get restaurant",
-                error: err
+                error: logDatabaseError(err)
             });
         }
 
@@ -113,7 +139,7 @@ const getRestaurantById = (req, res) => {
 // Update Restaurant
 const updateRestaurant = (req, res) => {
 
-    const restaurantId = req.params.id;
+    const restaurantId = req.authorizedRestaurantId;
 
     const {
         name,
@@ -157,7 +183,7 @@ const updateRestaurant = (req, res) => {
             if (err) {
                 return res.status(500).json({
                     message: "Restaurant update failed",
-                    error: err
+                    error: logDatabaseError(err)
                 });
             }
 
@@ -189,7 +215,7 @@ const deleteRestaurant = (req, res) => {
         if (err) {
             return res.status(500).json({
                 message: "Restaurant delete failed",
-                error: err
+                error: logDatabaseError(err)
             });
         }
 
@@ -235,7 +261,7 @@ const searchRestaurant = (req, res) => {
             if (err) {
                 return res.status(500).json({
                     message: "Restaurant search failed",
-                    error: err
+                    error: logDatabaseError(err)
                 });
             }
 
@@ -262,7 +288,7 @@ const getOpenRestaurants = (req, res) => {
         if (err) {
             return res.status(500).json({
                 message: "Failed to get open restaurants",
-                error: err
+                error: logDatabaseError(err)
             });
         }
 
@@ -275,6 +301,7 @@ const getOpenRestaurants = (req, res) => {
 
 
 module.exports = {
+    getRestaurantEarnings,
     addRestaurant,
     getRestaurants,
     getRestaurantById,

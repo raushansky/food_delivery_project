@@ -2,6 +2,9 @@ const express = require("express");
 const router = express.Router();
 
 const authMiddleware = require("../middleware/authMiddleware");
+const adminMiddleware = require("../middleware/adminMiddleware");
+const upload = require("../middleware/uploadMiddleware");
+const asyncHandler = require("../middleware/asyncHandler");
 
 const {
     getMyProfile,
@@ -9,7 +12,8 @@ const {
     changePassword,
     getAllUsers,
     getUserById,
-    deleteMyAccount
+    deleteMyAccount,
+    updateProfileImage
 } = require("../controllers/userController");
 
 
@@ -25,7 +29,15 @@ router.get(
 router.put(
     "/profile",
     authMiddleware,
-    updateProfile
+    asyncHandler(updateProfile)
+);
+
+router.put(
+    "/profile-image",
+    authMiddleware,
+    upload.single("profileImage"),
+    upload.validateImageContent,
+    asyncHandler(updateProfileImage)
 );
 
 
@@ -33,7 +45,7 @@ router.put(
 router.put(
     "/change-password",
     authMiddleware,
-    changePassword
+    asyncHandler(changePassword)
 );
 
 
@@ -41,6 +53,7 @@ router.put(
 router.get(
     "/",
     authMiddleware,
+    adminMiddleware,
     getAllUsers
 );
 
@@ -49,6 +62,7 @@ router.get(
 router.get(
     "/:id",
     authMiddleware,
+    adminMiddleware,
     getUserById
 );
 
@@ -57,7 +71,7 @@ router.get(
 router.delete(
     "/account",
     authMiddleware,
-    deleteMyAccount
+    asyncHandler(deleteMyAccount)
 );
 
 

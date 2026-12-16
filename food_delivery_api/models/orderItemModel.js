@@ -1,4 +1,4 @@
-const db = require("../config/db");
+const db = require("../config/db").promise();
 
 
 // Create Order Item
@@ -12,17 +12,23 @@ const createOrderItem = async (
 ) => {
     const [result] = await db.query(
         `INSERT INTO order_items
-        (order_id, food_id, food_name, price, quantity, total)
-        VALUES (?, ?, ?, ?, ?, ?)`,
+            (order_id, food_id, restaurant_id, food_name, price, quantity, total)
+         SELECT ?, foods.id, foods.restaurant_id, ?, ?, ?, ?
+         FROM foods
+         WHERE foods.id = ?`,
         [
             orderId,
-            foodId,
             foodName,
             price,
             quantity,
-            total
+            total,
+            foodId
         ]
     );
+
+    if (result.affectedRows !== 1) {
+        throw new Error("Food not found");
+    }
 
     return result;
 };

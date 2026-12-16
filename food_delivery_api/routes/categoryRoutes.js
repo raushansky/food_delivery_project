@@ -1,5 +1,7 @@
 const express = require("express");
 const router = express.Router();
+const authMiddleware = require("../middleware/authMiddleware");
+const adminMiddleware = require("../middleware/adminMiddleware");
 
 const {
     addCategory,
@@ -11,7 +13,7 @@ const {
 
 
 // Add Category
-router.post("/", addCategory);
+router.post("/", authMiddleware, adminMiddleware, addCategory);
 
 // Get All Categories
 router.get("/", getCategories);
@@ -20,10 +22,10 @@ router.get("/", getCategories);
 router.get("/:id", getCategoryById);
 
 // Update Category
-router.put("/:id", updateCategory);
+router.put("/:id", authMiddleware, adminMiddleware, updateCategory);
 
 // Delete Category
-router.delete("/:id", deleteCategory);
+router.delete("/:id", authMiddleware, adminMiddleware, deleteCategory);
 
 
 module.exports = router;

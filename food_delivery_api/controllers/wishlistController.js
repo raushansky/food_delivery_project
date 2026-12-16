@@ -1,9 +1,11 @@
 const db = require("../config/db");
+const { logDatabaseError } = require("../utils/response");
+const { parsePositiveInteger } = require("../utils/inputValidation");
 
 // Add Food To Wishlist
 const addToWishlist = (req, res) => {
     const userId = req.user.id;
-    const { food_id } = req.body;
+    const food_id = parsePositiveInteger(req.body && req.body.food_id);
 
     if (!food_id) {
         return res.status(400).json({
@@ -22,7 +24,7 @@ const addToWishlist = (req, res) => {
         if (err) {
             return res.status(500).json({
                 message: "Failed to check food",
-                error: err
+                error: logDatabaseError(err)
             });
         }
 
@@ -46,13 +48,16 @@ const addToWishlist = (req, res) => {
                 if (err) {
                     return res.status(500).json({
                         message: "Failed to check wishlist",
-                        error: err
+                        error: logDatabaseError(err)
                     });
                 }
 
                 if (result.length > 0) {
-                    return res.status(400).json({
-                        message: "Food already exists in wishlist"
+                    return res.status(200).json({
+                        success: true,
+                        message: "Food is already in wishlist",
+                        wishlist_id: result[0].id,
+                        already_exists: true
                     });
                 }
 
@@ -60,22 +65,32 @@ const addToWishlist = (req, res) => {
                     INSERT INTO wishlist
                     (user_id, food_id)
                     VALUES (?, ?)
+                    ON DUPLICATE KEY UPDATE id = LAST_INSERT_ID(id)
                 `;
 
                 db.query(
                     insertSql,
                     [userId, food_id],
                     (err, result) => {
+                        if (err && err.code === "ER_DUP_ENTRY") {
+                            return res.status(200).json({
+                                success: true,
+                                message: "Food is already in wishlist",
+                                already_exists: true
+                            });
+                        }
                         if (err) {
                             return res.status(500).json({
                                 message: "Failed to add wishlist",
-                                error: err
+                                error: logDatabaseError(err)
                             });
                         }
 
-                        res.status(201).json({
+                        res.status(result.affectedRows === 1 ? 201 : 200).json({
+                            success: true,
                             message: "Food added to wishlist",
-                            wishlist_id: result.insertId
+                            wishlist_id: result.insertId,
+                            already_exists: result.affectedRows !== 1
                         });
                     }
                 );
@@ -111,7 +126,7 @@ const getWishlist = (req, res) => {
         if (err) {
             return res.status(500).json({
                 message: "Failed to get wishlist",
-                error: err
+                error: logDatabaseError(err)
             });
         }
 
@@ -152,7 +167,7 @@ const getWishlistById = (req, res) => {
             if (err) {
                 return res.status(500).json({
                     message: "Failed to get wishlist item",
-                    error: err
+                    error: logDatabaseError(err)
                 });
             }
 
@@ -188,7 +203,7 @@ const removeFromWishlist = (req, res) => {
             if (err) {
                 return res.status(500).json({
                     message: "Failed to remove wishlist item",
-                    error: err
+                    error: logDatabaseError(err)
                 });
             }
 
@@ -223,7 +238,7 @@ const removeFoodFromWishlist = (req, res) => {
             if (err) {
                 return res.status(500).json({
                     message: "Failed to remove food",
-                    error: err
+                    error: logDatabaseError(err)
                 });
             }
 
@@ -254,7 +269,7 @@ const clearWishlist = (req, res) => {
         if (err) {
             return res.status(500).json({
                 message: "Failed to clear wishlist",
-                error: err
+                error: logDatabaseError(err)
             });
         }
 

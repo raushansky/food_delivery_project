@@ -1,29 +1,67 @@
 const db = require("../config/db").promise();
 const { razorpay, keySecret } = require("../config/razorpay");
+const { createCheckoutService } = require("../services/checkoutService");
+const {
+    createRazorpayWebhookService,
+    createRazorpayWebhookHandler
+} = require("../services/razorpayWebhookService");
 const {
     moneyToPaise,
-    paiseToRupees,
-    calculateOrderTotals,
-    signatureMatches,
-    createSignature
+    paiseToRupees
 } = require("../utils/paymentUtils");
+const {
+    createPaymentVerificationHandler,
+    findOwnedRazorpayOrder
+} = require("../services/paymentVerificationService");
+const { createPaymentSplits } = require("../services/paymentSplitService");
 
 const DELIVERY_FEE_PAISE = moneyToPaise(process.env.DELIVERY_FEE_RUPEES || "40");
-const TAX_RATE_PERCENT = Number(process.env.TAX_RATE_PERCENT || "1");
+const TAX_RATE_PERCENT = process.env.TAX_RATE_PERCENT || "1";
+const TAX_RATE_NUMBER = Number(TAX_RATE_PERCENT);
 
 if (!Number.isFinite(DELIVERY_FEE_PAISE) || DELIVERY_FEE_PAISE < 0) {
     throw new Error("DELIVERY_FEE_RUPEES must be a non-negative amount with at most two decimal places");
 }
-if (!Number.isFinite(TAX_RATE_PERCENT) || TAX_RATE_PERCENT < 0 || TAX_RATE_PERCENT > 100) {
+if (!Number.isFinite(TAX_RATE_NUMBER) ||
+    TAX_RATE_NUMBER < 0 || TAX_RATE_NUMBER > 100) {
     throw new Error("TAX_RATE_PERCENT must be a number between 0 and 100");
 }
 
+const checkoutService = createCheckoutService({
+    db,
+    razorpay,
+    deliveryFeePaise: DELIVERY_FEE_PAISE,
+    taxRatePercent: TAX_RATE_PERCENT
+});
+const verifyRazorpayPayment = createPaymentVerificationHandler({
+    db,
+    razorpay,
+    keySecret
+});
+const razorpayWebhookService = createRazorpayWebhookService({ db });
+const handleRazorpayWebhook = createRazorpayWebhookHandler({
+    processEvent: razorpayWebhookService.processEvent,
+    getWebhookSecret: () => process.env.RAZORPAY_WEBHOOK_SECRET
+});
+
 function sendFailure(res, error, action, status = 500) {
     console.error(`${action} failed:`, error);
-    return res.status(status).json({
+    const body = {
         success: false,
         message: status === 500 ? "Payment operation failed" : error.message
-    });
+    };
+    if (error.orderId) {
+        body.order_id = error.orderId;
+    }
+    return res.status(status).json(body);
+}
+
+function getIdempotencyKey(req) {
+    const key = req.get("Idempotency-Key");
+    if (typeof key !== "string" || !/^[A-Za-z0-9._:-]{8,100}$/.test(key)) {
+        return null;
+    }
+    return key;
 }
 
 function validationError(message, status = 400) {
@@ -32,128 +70,10 @@ function validationError(message, status = 400) {
     return error;
 }
 
-async function buildOrderFromCart({
-    userId,
-    addressId,
-    paymentMethod,
-    razorpayOrder
-}) {
-    const connection = await db.getConnection();
-
-    try {
-        await connection.beginTransaction();
-
-        const [addresses] = await connection.query(
-            "SELECT id FROM addresses WHERE id = ? AND user_id = ? FOR UPDATE",
-            [addressId, userId]
-        );
-
-        if (addresses.length === 0) {
-            throw validationError("Address not found", 404);
-        }
-
-        const [cartItems] = await connection.query(
-            `SELECT cart.food_id, cart.quantity, foods.name, foods.price, foods.is_available
-             FROM cart
-             INNER JOIN foods ON foods.id = cart.food_id
-             WHERE cart.user_id = ?
-             FOR UPDATE`,
-            [userId]
-        );
-
-        if (cartItems.length === 0) {
-            throw validationError("Cart is empty");
-        }
-
-        if (cartItems.some((item) => !item.is_available)) {
-            throw validationError("One or more cart items are unavailable", 409);
-        }
-
-        const totals = calculateOrderTotals(cartItems, DELIVERY_FEE_PAISE, TAX_RATE_PERCENT);
-
-        let gatewayOrder = null;
-        if (paymentMethod === "Razorpay") {
-            gatewayOrder = await razorpay.orders.create({
-                amount: totals.totalPaise,
-                currency: "INR",
-                receipt: `meal_${userId}_${Date.now()}`,
-                notes: {
-                    user_id: String(userId)
-                }
-            });
-
-            if (gatewayOrder.amount !== totals.totalPaise || gatewayOrder.currency !== "INR") {
-                throw new Error("Razorpay returned an order with an unexpected amount or currency");
-            }
-        }
-
-        const [orderResult] = await connection.query(
-            `INSERT INTO orders
-                (user_id, address_id, total_amount, delivery_fee, tax_amount,
-                 payment_method, payment_status, status)
-             VALUES (?, ?, ?, ?, ?, ?, 'Pending', 'Pending')`,
-            [
-                userId,
-                addressId,
-                paiseToRupees(totals.totalPaise),
-                paiseToRupees(totals.deliveryFeePaise),
-                paiseToRupees(totals.taxPaise),
-                paymentMethod
-            ]
-        );
-        const orderId = orderResult.insertId;
-
-        for (const item of cartItems) {
-            const pricePaise = moneyToPaise(item.price);
-            const itemTotalPaise = pricePaise * Number(item.quantity);
-            await connection.query(
-                `INSERT INTO order_items
-                    (order_id, food_id, food_name, price, quantity, total)
-                 VALUES (?, ?, ?, ?, ?, ?)`,
-                [
-                    orderId,
-                    item.food_id,
-                    item.name,
-                    paiseToRupees(pricePaise),
-                    item.quantity,
-                    paiseToRupees(itemTotalPaise)
-                ]
-            );
-        }
-
-        await connection.query(
-            `INSERT INTO payments
-                (user_id, order_id, payment_method, amount, status,
-                 razorpay_order_id, currency)
-             VALUES (?, ?, ?, ?, 'Pending', ?, 'INR')`,
-            [
-                userId,
-                orderId,
-                paymentMethod,
-                paiseToRupees(totals.totalPaise),
-                gatewayOrder ? gatewayOrder.id : null
-            ]
-        );
-
-        await connection.query("DELETE FROM cart WHERE user_id = ?", [userId]);
-        await connection.commit();
-
-        return {
-            orderId,
-            gatewayOrder,
-            ...totals
-        };
-    } catch (error) {
-        await connection.rollback();
-        throw error;
-    } finally {
-        connection.release();
-    }
-}
-
 const createRazorpayOrder = async (req, res) => {
     const userId = Number(req.user.id);
     const addressId = Number(req.body.address_id);
+    const idempotencyKey = getIdempotencyKey(req);
 
     if (!Number.isSafeInteger(userId) || userId <= 0 ||
         !Number.isSafeInteger(addressId) || addressId <= 0) {
@@ -162,15 +82,22 @@ const createRazorpayOrder = async (req, res) => {
             message: "A valid address_id is required"
         });
     }
+    if (!idempotencyKey) {
+        return res.status(400).json({
+            success: false,
+            message: "A valid Idempotency-Key header is required"
+        });
+    }
 
     try {
-        const order = await buildOrderFromCart({
+        const order = await checkoutService.createCheckout({
             userId,
             addressId,
-            paymentMethod: "Razorpay"
+            paymentMethod: "Razorpay",
+            idempotencyKey
         });
 
-        return res.status(201).json({
+        return res.status(order.alreadyProcessed ? 200 : 201).json({
             success: true,
             message: "Razorpay order created",
             order_id: order.orderId,
@@ -180,159 +107,15 @@ const createRazorpayOrder = async (req, res) => {
             currency: "INR",
             breakdown: {
                 subtotal: paiseToRupees(order.subtotalPaise),
+                discount: paiseToRupees(order.discountPaise),
                 delivery_fee: paiseToRupees(order.deliveryFeePaise),
                 tax: paiseToRupees(order.taxPaise),
                 total: paiseToRupees(order.totalPaise)
-            }
+            },
+            restaurant_suborders: order.restaurantSuborders
         });
     } catch (error) {
         return sendFailure(res, error, "Create Razorpay order", error.status || 500);
-    }
-};
-
-async function findOwnedRazorpayOrder(orderId, userId) {
-    const [rows] = await db.query(
-        `SELECT payments.*, orders.payment_status AS order_payment_status,
-                orders.status AS order_status
-         FROM payments
-         INNER JOIN orders ON orders.id = payments.order_id
-         WHERE payments.razorpay_order_id = ?
-           AND payments.user_id = ?
-           AND payments.payment_method = 'Razorpay'`,
-        [orderId, userId]
-    );
-
-    return rows[0];
-}
-
-async function recordCapturedPayment(orderId, paymentId, gatewayPayment) {
-    const connection = await db.getConnection();
-
-    try {
-        await connection.beginTransaction();
-        const [rows] = await connection.query(
-            `SELECT payments.*, orders.payment_status AS order_payment_status
-             FROM payments
-             INNER JOIN orders ON orders.id = payments.order_id
-             WHERE payments.razorpay_order_id = ?
-             FOR UPDATE`,
-            [orderId]
-        );
-
-        if (rows.length === 0) {
-            throw validationError("Razorpay order not found", 404);
-        }
-
-        const payment = rows[0];
-        if (payment.status === "Success") {
-            if (payment.transaction_id === paymentId) {
-                await connection.commit();
-                return { alreadyProcessed: true, orderId: payment.order_id };
-            }
-            throw validationError("This order was already paid with another payment", 409);
-        }
-
-        if (!["Pending", "Failed"].includes(payment.status)) {
-            throw validationError("Payment cannot be confirmed in its current state", 409);
-        }
-
-        await connection.query(
-            `UPDATE payments
-             SET status = 'Success', transaction_id = ?, transaction_date = ?,
-                 failure_reason = NULL
-             WHERE id = ? AND status IN ('Pending', 'Failed')`,
-            [
-                paymentId,
-                new Date(gatewayPayment.created_at * 1000),
-                payment.id
-            ]
-        );
-        await connection.query(
-            "UPDATE orders SET payment_status = 'Paid' WHERE id = ?",
-            [payment.order_id]
-        );
-        await connection.commit();
-
-        return { alreadyProcessed: false, orderId: payment.order_id };
-    } catch (error) {
-        await connection.rollback();
-        throw error;
-    } finally {
-        connection.release();
-    }
-}
-
-const verifyRazorpayPayment = async (req, res) => {
-    const {
-        razorpay_order_id: razorpayOrderId,
-        razorpay_payment_id: razorpayPaymentId,
-        razorpay_signature: razorpaySignature
-    } = req.body;
-    const userId = Number(req.user.id);
-
-    if (![razorpayOrderId, razorpayPaymentId, razorpaySignature].every(
-        (value) => typeof value === "string" && value.length > 0
-    )) {
-        return res.status(400).json({
-            success: false,
-            message: "razorpay_order_id, razorpay_payment_id and razorpay_signature are required"
-        });
-    }
-
-    const expectedSignature = createSignature(
-        `${razorpayOrderId}|${razorpayPaymentId}`,
-        keySecret
-    );
-    if (!signatureMatches(expectedSignature, razorpaySignature)) {
-        return res.status(400).json({
-            success: false,
-            message: "Invalid Razorpay payment signature"
-        });
-    }
-
-    try {
-        const localPayment = await findOwnedRazorpayOrder(razorpayOrderId, userId);
-        if (!localPayment) {
-            return res.status(404).json({
-                success: false,
-                message: "Razorpay order not found for this user"
-            });
-        }
-
-        const gatewayPayment = await razorpay.payments.fetch(razorpayPaymentId);
-        if (gatewayPayment.order_id !== razorpayOrderId ||
-            gatewayPayment.amount !== moneyToPaise(localPayment.amount) ||
-            gatewayPayment.currency !== localPayment.currency) {
-            return res.status(400).json({
-                success: false,
-                message: "Razorpay payment details do not match this order"
-            });
-        }
-
-        if (gatewayPayment.status !== "captured" || !gatewayPayment.captured) {
-            return res.status(409).json({
-                success: false,
-                message: "Payment is not captured yet"
-            });
-        }
-
-        const result = await recordCapturedPayment(
-            razorpayOrderId,
-            razorpayPaymentId,
-            gatewayPayment
-        );
-
-        return res.status(200).json({
-            success: true,
-            message: result.alreadyProcessed
-                ? "Payment was already verified"
-                : "Payment verified successfully",
-            order_id: result.orderId,
-            payment_id: razorpayPaymentId,
-            payment_status: "Paid"
-        });
-    } catch (error) {
-        return sendFailure(res, error, "Verify Razorpay payment", error.status || 500);
     }
 };
 
@@ -348,7 +131,7 @@ const handlePaymentFailure = async (req, res) => {
     }
 
     try {
-        const localPayment = await findOwnedRazorpayOrder(razorpayOrderId, userId);
+        const localPayment = await findOwnedRazorpayOrder(db, razorpayOrderId, userId);
         if (!localPayment) {
             return res.status(404).json({
                 success: false,
@@ -374,7 +157,9 @@ const handlePaymentFailure = async (req, res) => {
                 `SELECT payments.*, orders.payment_status AS order_payment_status
                  FROM payments
                  INNER JOIN orders ON orders.id = payments.order_id
-                 WHERE payments.razorpay_order_id = ? AND payments.user_id = ?
+                 WHERE payments.gateway_order_id = ?
+                   AND payments.user_id = ?
+                   AND payments.payment_method = 'Razorpay'
                  FOR UPDATE`,
                 [razorpayOrderId, userId]
             );
@@ -388,8 +173,9 @@ const handlePaymentFailure = async (req, res) => {
 
             await connection.query(
                 `UPDATE payments
-                 SET status = 'Failed', transaction_id = ?, transaction_date = ?,
-                     failure_reason = ?
+                 SET status = 'Failed', gateway_payment_id = NULL,
+                     transaction_id = ?,
+                     transaction_date = ?, failure_reason = ?
                  WHERE id = ? AND status <> 'Success'`,
                 [
                     razorpayPaymentId,
@@ -424,6 +210,7 @@ const handlePaymentFailure = async (req, res) => {
 const createCodOrder = async (req, res) => {
     const userId = Number(req.user.id);
     const addressId = Number(req.body.address_id);
+    const idempotencyKey = getIdempotencyKey(req);
 
     if (!Number.isSafeInteger(userId) || userId <= 0 ||
         !Number.isSafeInteger(addressId) || addressId <= 0) {
@@ -432,15 +219,22 @@ const createCodOrder = async (req, res) => {
             message: "A valid address_id is required"
         });
     }
+    if (!idempotencyKey) {
+        return res.status(400).json({
+            success: false,
+            message: "A valid Idempotency-Key header is required"
+        });
+    }
 
     try {
-        const order = await buildOrderFromCart({
+        const order = await checkoutService.createCheckout({
             userId,
             addressId,
-            paymentMethod: "COD"
+            paymentMethod: "COD",
+            idempotencyKey
         });
 
-        return res.status(201).json({
+        return res.status(order.alreadyProcessed ? 200 : 201).json({
             success: true,
             message: "Cash on Delivery order created",
             order_id: order.orderId,
@@ -448,10 +242,12 @@ const createCodOrder = async (req, res) => {
             payment_status: "Pending",
             breakdown: {
                 subtotal: paiseToRupees(order.subtotalPaise),
+                discount: paiseToRupees(order.discountPaise),
                 delivery_fee: paiseToRupees(order.deliveryFeePaise),
                 tax: paiseToRupees(order.taxPaise),
                 total: paiseToRupees(order.totalPaise)
-            }
+            },
+            restaurant_suborders: order.restaurantSuborders
         });
     } catch (error) {
         return sendFailure(res, error, "Create COD order", error.status || 500);
@@ -473,7 +269,9 @@ const getPaymentByOrderId = async (req, res) => {
         const [rows] = await db.query(
             `SELECT payments.id, payments.order_id, payments.user_id,
                     payments.payment_method, payments.amount, payments.currency,
-                    payments.transaction_id, payments.razorpay_order_id,
+                    payments.transaction_id, payments.gateway_payment_id,
+                    payments.gateway_order_id AS razorpay_order_id,
+                    payments.gateway_order_id,
                     payments.status, payments.transaction_date, payments.failure_reason,
                     payments.created_at,
                     orders.payment_status AS order_payment_status,
@@ -494,8 +292,9 @@ const getPaymentByOrderId = async (req, res) => {
         const payment = rows[0];
         let gatewayPayment = null;
 
-        if (payment.transaction_id && payment.payment_method === "Razorpay") {
-            const fetched = await razorpay.payments.fetch(payment.transaction_id);
+        const gatewayPaymentId = payment.gateway_payment_id || payment.transaction_id;
+        if (gatewayPaymentId && payment.payment_method === "Razorpay") {
+            const fetched = await razorpay.payments.fetch(gatewayPaymentId);
             gatewayPayment = {
                 id: fetched.id,
                 order_id: fetched.order_id,
@@ -522,7 +321,9 @@ const getMyPayments = async (req, res) => {
         const [payments] = await db.query(
             `SELECT payments.id, payments.order_id, payments.payment_method,
                     payments.amount, payments.currency, payments.transaction_id,
-                    payments.razorpay_order_id, payments.status,
+                    payments.gateway_payment_id,
+                    payments.gateway_order_id AS razorpay_order_id,
+                    payments.gateway_order_id, payments.status,
                     payments.transaction_date, payments.failure_reason, payments.created_at,
                     orders.status AS order_status
              FROM payments
@@ -613,6 +414,7 @@ const collectCodPayment = async (req, res) => {
             "UPDATE orders SET payment_status = 'Paid' WHERE id = ? AND payment_status = 'Pending'",
             [orderId]
         );
+        await createPaymentSplits(connection, payment.payment_id);
         await connection.commit();
 
         return res.status(200).json({
@@ -624,128 +426,6 @@ const collectCodPayment = async (req, res) => {
     } catch (error) {
         await connection.rollback();
         return sendFailure(res, error, "Record COD collection", error.status || 500);
-    } finally {
-        connection.release();
-    }
-};
-
-const handleRazorpayWebhook = async (req, res) => {
-    const webhookSecret = process.env.RAZORPAY_WEBHOOK_SECRET;
-    if (!webhookSecret) {
-        return res.status(503).json({
-            success: false,
-            message: "RAZORPAY_WEBHOOK_SECRET is not configured"
-        });
-    }
-
-    const signature = req.get("x-razorpay-signature");
-    if (!Buffer.isBuffer(req.rawBody) || typeof signature !== "string") {
-        return res.status(400).json({
-            success: false,
-            message: "Webhook payload or signature is missing"
-        });
-    }
-
-    const expectedSignature = createSignature(req.rawBody, webhookSecret);
-    if (!signatureMatches(expectedSignature, signature)) {
-        return res.status(400).json({
-            success: false,
-            message: "Invalid webhook signature"
-        });
-    }
-
-    const event = req.body && req.body.event;
-    if (!["payment.captured", "payment.failed"].includes(event)) {
-        return res.status(200).json({ success: true, message: "Event ignored" });
-    }
-
-    const paymentEntity = req.body.payload &&
-        req.body.payload.payment &&
-        req.body.payload.payment.entity;
-    if (!paymentEntity || !paymentEntity.order_id || !paymentEntity.id) {
-        return res.status(400).json({
-            success: false,
-            message: "Webhook payment details are incomplete"
-        });
-    }
-    if ((event === "payment.captured" && paymentEntity.status !== "captured") ||
-        (event === "payment.failed" && paymentEntity.status !== "failed")) {
-        return res.status(400).json({
-            success: false,
-            message: "Webhook event does not match the payment status"
-        });
-    }
-
-    const connection = await db.getConnection();
-    try {
-        await connection.beginTransaction();
-        const [rows] = await connection.query(
-            `SELECT payments.*, orders.payment_status AS order_payment_status
-             FROM payments
-             INNER JOIN orders ON orders.id = payments.order_id
-             WHERE payments.razorpay_order_id = ?
-             FOR UPDATE`,
-            [paymentEntity.order_id]
-        );
-
-        if (!rows.length) {
-            throw validationError("Razorpay order not found", 404);
-        }
-
-        const payment = rows[0];
-        if (paymentEntity.amount !== moneyToPaise(payment.amount) ||
-            paymentEntity.currency !== payment.currency) {
-            throw validationError("Webhook amount or currency does not match the order", 400);
-        }
-
-        if (event === "payment.captured") {
-            if (payment.status === "Success" && payment.transaction_id === paymentEntity.id) {
-                await connection.commit();
-                return res.status(200).json({ success: true, message: "Event already processed" });
-            }
-            if (payment.status === "Success") {
-                throw validationError("Order was already paid with another payment", 409);
-            }
-
-            await connection.query(
-                `UPDATE payments
-                 SET status = 'Success', transaction_id = ?, transaction_date = ?,
-                     failure_reason = NULL
-                 WHERE id = ? AND status IN ('Pending', 'Failed')`,
-                [
-                    paymentEntity.id,
-                    new Date(paymentEntity.created_at * 1000),
-                    payment.id
-                ]
-            );
-            await connection.query(
-                "UPDATE orders SET payment_status = 'Paid' WHERE id = ?",
-                [payment.order_id]
-            );
-        } else if (payment.status !== "Success") {
-            await connection.query(
-                `UPDATE payments
-                 SET status = 'Failed', transaction_id = ?, transaction_date = ?,
-                     failure_reason = ?
-                 WHERE id = ? AND status <> 'Success'`,
-                [
-                    paymentEntity.id,
-                    new Date(paymentEntity.created_at * 1000),
-                    paymentEntity.error_description || paymentEntity.error_reason || "Payment failed",
-                    payment.id
-                ]
-            );
-            await connection.query(
-                "UPDATE orders SET payment_status = 'Failed' WHERE id = ? AND payment_status <> 'Paid'",
-                [payment.order_id]
-            );
-        }
-
-        await connection.commit();
-        return res.status(200).json({ success: true, message: "Webhook processed" });
-    } catch (error) {
-        await connection.rollback();
-        return sendFailure(res, error, "Process Razorpay webhook", error.status || 500);
     } finally {
         connection.release();
     }
